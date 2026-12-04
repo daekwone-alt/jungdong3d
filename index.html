@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>부천 중동 3D 둘러보기</title>
+<style>
+:root{--ink:#14171a;--bg:#ffffff;--line:#d9dee3;--accent:#ff4d2e;--soft:#f2f4f6}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;font:15px/1.45 -apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;color:var(--ink);background:#0d1014}
+#map{position:fixed;left:0;top:0;right:0;bottom:0;transition:bottom .25s}
+body.rv-open #map{bottom:50vh}
+body.rv-open.rv-big #map{bottom:82vh}
+/* 상단 바 */
+#top{position:fixed;left:8px;right:8px;top:max(8px,env(safe-area-inset-top));z-index:20;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+#top>*{pointer-events:auto}
+.bar{display:flex;gap:6px;background:var(--bg);border-radius:12px;padding:6px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.bar input{flex:1;font-size:16px;border:0;outline:0;padding:8px 10px;background:var(--soft);border-radius:8px}
+button{font:inherit;font-size:14px;border:0;border-radius:8px;padding:0 12px;min-height:40px;background:var(--soft);color:var(--ink);cursor:pointer;white-space:nowrap}
+button.on{background:var(--ink);color:#fff}
+button.pri{background:var(--accent);color:#fff;font-weight:600}
+#chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+#chips::-webkit-scrollbar{display:none}
+#chips button{background:rgba(255,255,255,.94);box-shadow:0 1px 6px rgba(0,0,0,.2);flex:none;min-height:36px;border-radius:18px}
+/* 오른쪽 도구 */
+#tools{position:fixed;right:8px;top:150px;z-index:20;display:flex;flex-direction:column;gap:6px}
+#tools button{background:rgba(255,255,255,.95);box-shadow:0 1px 6px rgba(0,0,0,.25);min-width:76px;font-size:13px}
+#tools button.on{background:var(--ink);color:#fff}
+/* 로드뷰 패널 */
+#rvPanel{position:fixed;left:0;right:0;bottom:0;height:50vh;z-index:30;background:#000;display:none;flex-direction:column;transition:height .25s}
+body.rv-open #rvPanel{display:flex}
+body.rv-big #rvPanel{height:82vh}
+#rvHead{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--bg);border-top:3px solid var(--accent)}
+#rvAddr{flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rvHead button{min-height:36px;padding:0 10px;font-size:13px}
+#rv{flex:1;position:relative}
+@media(min-width:900px){
+  body.rv-open #map,body.rv-open.rv-big #map{bottom:0;right:45vw}
+  #rvPanel,body.rv-big #rvPanel{left:auto;top:0;width:45vw;height:auto}
+  #top{right:calc(8px + 0px);max-width:640px}
+  body.rv-open #tools{right:calc(45vw + 8px)}
+}
+/* 설정 창 */
+#setup{position:fixed;inset:0;z-index:50;background:rgba(10,12,15,.7);display:none;align-items:center;justify-content:center;padding:16px}
+#setup.show{display:flex}
+.card{background:var(--bg);border-radius:14px;padding:18px;width:100%;max-width:460px;max-height:90vh;overflow:auto}
+.card h2{margin:0 0 4px;font-size:20px}
+.card p{margin:6px 0;font-size:14px;color:#4a525a}
+.card label{display:block;font-weight:600;margin:12px 0 4px;font-size:14px}
+.card input{width:100%;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:8px}
+.card code{background:var(--soft);padding:2px 6px;border-radius:4px;overflow-wrap:anywhere;font-size:13px}
+.row{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.row button{flex:1}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;background:rgba(20,23,26,.92);color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;display:none;max-width:90vw;text-align:center}
+body.rv-open #toast{bottom:calc(50vh + 16px)}
+#err{position:fixed;left:12px;right:12px;top:45%;z-index:15;color:#fff;text-align:center;display:none;font-size:15px}
+#err button{margin-top:10px}
+</style>
+<script>
+/* ===== 키 설정 =====
+   여기에 직접 넣어도 되고, 비워두면 첫 화면에서 입력받아 이 기기 브라우저에 저장합니다. */
+var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
+(function () {
+  var vk = CONFIG.VWORLD_KEY, kk = CONFIG.KAKAO_KEY;
+  try {
+    vk = vk || localStorage.getItem("jd3d_vworld") || "";
+    kk = kk || localStorage.getItem("jd3d_kakao") || "";
+  } catch (e) {}
+  window.KEYS = { vworld: vk, kakao: kk };
+  if (vk) document.write('<script src="https://map.vworld.kr/js/webglMapInit.js.do?version=3.0&apiKey=' + encodeURIComponent(vk) + '"><\/script>');
+  if (kk) document.write('<script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=' + encodeURIComponent(kk) + '&libraries=services&autoload=false"><\/script>');
+})();
+</script>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top">
+  <form class="bar" id="searchForm">
+    <input id="q" type="search" placeholder="중동 안에서 장소 검색 (예: 중동 래미안)" autocomplete="off">
+    <button class="pri" type="submit">검색</button>
+  </form>
+  <div id="chips"></div>
+</div>
+
+<div id="tools">
+  <button id="bHome">전경</button>
+  <button id="bTop">위에서</button>
+  <button id="bTap" class="on">탭→로드뷰</button>
+  <button id="bFollow">3D 따라가기</button>
+  <button id="bSet">키 설정</button>
+</div>
+
+<div id="rvPanel">
+  <div id="rvHead">
+    <div id="rvAddr">로드뷰</div>
+    <button id="bGo">3D로 보기</button>
+    <button id="bBig">크게</button>
+    <button id="bClose">닫기</button>
+  </div>
+  <div id="rv"></div>
+</div>
+
+<div id="err"></div>
+<div id="toast"></div>
+
+<div id="setup">
+  <div class="card">
+    <h2>API 키 입력</h2>
+    <p>두 키 모두 무료입니다. 발급할 때 아래 주소를 <b>서비스 URL / Web 도메인</b>으로 등록해야 작동합니다.</p>
+    <p>이 페이지 주소: <code id="origin"></code></p>
+    <label for="kV">브이월드 인증키 (3D 지도)</label>
+    <input id="kV" type="text" placeholder="vworld.kr 에서 발급">
+    <label for="kK">카카오 JavaScript 키 (로드뷰·검색)</label>
+    <input id="kK" type="text" placeholder="developers.kakao.com 에서 발급">
+    <p>키는 이 기기 브라우저에만 저장됩니다.</p>
+    <div class="row">
+      <button id="bSave" class="pri">저장하고 시작</button>
+      <button id="bReset">키 지우기</button>
+      <button id="bCancel">닫기</button>
+    </div>
+  </div>
+</div>
+
+<script>
+{
+  /* 기준점: 부천시청 부근 (좌표는 근사값, 카카오 검색이 되면 정확한 위치로 이동) */
+  const CENTER = { lon: 126.7660, lat: 37.5035 };
+  const PLACES = [
+    { name: "부천시청", q: "부천시청", lon: 126.7660, lat: 37.5035 },
+    { name: "중앙공원", q: "부천중앙공원", lon: 126.7625, lat: 37.5040 },
+    { name: "부천시청역", q: "부천시청역 7호선", lon: 126.7631, lat: 37.5047 },
+    { name: "신중동역", q: "신중동역 7호선", lon: 126.7760, lat: 37.5030 },
+    { name: "현대백화점", q: "현대백화점 중동점", lon: 126.7605, lat: 37.5048 },
+    { name: "부천아트센터", q: "부천아트센터", lon: 126.7680, lat: 37.5020 }
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  let viewer = null, marker = null;
+  let kakaoReady = false, rv = null, rvc = null, places = null, geocoder = null;
+  let tapMode = true, follow = false, lastRv = null, toastT = 0;
+
+  function toast(msg, ms) {
+    const t = $("toast");
+    t.textContent = msg; t.style.display = "block";
+    clearTimeout(toastT);
+    toastT = setTimeout(() => { t.style.display = "none"; }, ms || 2600);
+  }
+  function showErr(msg) {
+    const e = $("err");
+    e.textContent = msg;
+    const b = document.createElement("button");
+    b.textContent = "키 설정 열기"; b.onclick = openSetup;
+    e.appendChild(document.createElement("br")); e.appendChild(b);
+    e.style.display = "block";
+  }
+
+  /* ---------- 설정 창 ---------- */
+  function openSetup() {
+    $("origin").textContent = location.protocol.indexOf("http") === 0 ? location.origin : "(파일로 열면 키가 작동하지 않습니다. 웹 주소로 열어주세요)";
+    $("kV").value = KEYS.vworld || ""; $("kK").value = KEYS.kakao || "";
+    $("setup").classList.add("show");
+  }
+  $("bSet").onclick = openSetup;
+  $("bCancel").onclick = () => $("setup").classList.remove("show");
+  $("bSave").onclick = () => {
+    try {
+      localStorage.setItem("jd3d_vworld", $("kV").value.trim());
+      localStorage.setItem("jd3d_kakao", $("kK").value.trim());
+    } catch (e) { toast("이 브라우저에선 저장이 안 됩니다. 파일 위쪽 CONFIG에 직접 넣어주세요", 5000); return; }
+    location.reload();
+  };
+  $("bReset").onclick = () => {
+    try { localStorage.removeItem("jd3d_vworld"); localStorage.removeItem("jd3d_kakao"); } catch (e) {}
+    location.reload();
+  };
+
+  /* ---------- 3D (브이월드 WebGL 3.0, 내부는 Cesium) ---------- */
+  function start3D() {
+    if (!KEYS.vworld) { openSetup(); return; }
+    if (!window.vw || !vw.Map) { showErr("브이월드 3D를 불러오지 못했습니다. 인증키와 등록한 서비스 URL을 확인해주세요."); return; }
+    const map = new vw.Map();
+    map.setOption({
+      mapId: "map",
+      initPosition: new vw.CameraPosition(new vw.CoordZ(126.7660, 37.4915, 1100), new vw.Direction(0, -40, 0)),
+      logo: true,
+      navigation: true
+    });
+    map.start();
+    waitViewer(0);
+  }
+  function waitViewer(n) {
+    if (window.ws3d && ws3d.viewer && window.Cesium) { viewer = ws3d.viewer; on3DReady(); return; }
+    if (n < 100) setTimeout(() => waitViewer(n + 1), 200);
+    else showErr("3D 지도 초기화가 끝나지 않았습니다. 새로고침 해보세요.");
+  }
+  function on3DReady() {
+    const h = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+    h.setInputAction((e) => {
+      if (!tapMode) return;
+      const ll = pickLonLat(e.position);
+      if (ll) openRoadview(ll.lon, ll.lat);
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+    setTimeout(() => lookAt(CENTER.lon, CENTER.lat, 1400, -38, 0), 800);
+    toast(kakaoReady || KEYS.kakao ? "건물이나 길을 탭하면 그 자리 로드뷰가 열립니다" : "카카오 키가 없어서 로드뷰·검색은 꺼져 있어요", 3500);
+  }
+  function pickLonLat(pos) {
+    const sc = viewer.scene;
+    let c = null;
+    try { if (sc.pickPositionSupported) c = sc.pickPosition(pos); } catch (e) {}
+    if (!c) { try { c = sc.globe.pick(viewer.camera.getPickRay(pos), sc); } catch (e) {} }
+    if (!c) c = viewer.camera.pickEllipsoid(pos, sc.globe.ellipsoid);
+    if (!c) return null;
+    const g = Cesium.Cartographic.fromCartesian(c);
+    return { lon: Cesium.Math.toDegrees(g.longitude), lat: Cesium.Math.toDegrees(g.latitude) };
+  }
+  function screenCenter() {
+    const cv = viewer.scene.canvas;
+    return pickLonLat(new Cesium.Cartesian2(cv.clientWidth / 2, cv.clientHeight / 2));
+  }
+  function lookAt(lon, lat, range, pitch, heading) {
+    if (!viewer) return;
+    viewer.camera.flyToBoundingSphere(
+      new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(lon, lat, 20), 5),
+      { offset: new Cesium.HeadingPitchRange(Cesium.Math.toRadians(heading || 0), Cesium.Math.toRadians(pitch), range), duration: 1.6 }
+    );
+  }
+  function setMarker(lon, lat) {
+    if (!viewer) return;
+    const p = Cesium.Cartesian3.fromDegrees(lon, lat);
+    if (!marker) {
+      marker = viewer.entities.add({
+        position: p,
+        point: {
+          pixelSize: 16, color: Cesium.Color.fromCssColorString("#ff4d2e"),
+          outlineColor: Cesium.Color.WHITE, outlineWidth: 3,
+          heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        }
+      });
+    } else marker.position = p;
+  }
+
+  /* ---------- 카카오 (로드뷰·검색·주소) ---------- */
+  function initKakao() {
+    if (!KEYS.kakao) return;
+    if (!window.kakao || !kakao.maps || !kakao.maps.load) { toast("카카오 SDK를 불러오지 못했습니다. JavaScript 키와 Web 도메인 등록을 확인해주세요", 5000); return; }
+    kakao.maps.load(() => {
+      rvc = new kakao.maps.RoadviewClient();
+      places = new kakao.maps.services.Places();
+      geocoder = new kakao.maps.services.Geocoder();
+      kakaoReady = true;
+    });
+  }
+  function openRoadview(lon, lat) {
+    if (!kakaoReady) { toast("카카오 키가 설정돼야 로드뷰를 볼 수 있어요"); return; }
+    document.body.classList.add("rv-open");
+    requestAnimationFrame(() => {
+      if (!rv) {
+        rv = new kakao.maps.Roadview($("rv"));
+        kakao.maps.event.addListener(rv, "position_changed", onRvMove);
+        kakao.maps.event.addListener(rv, "viewpoint_changed", onRvTurn);
+      }
+      rv.relayout();
+      const p = new kakao.maps.LatLng(lat, lon);
+      rvc.getNearestPanoId(p, 80, (id) => {
+        if (id !== null) { rv.setPanoId(id, p); return; }
+        rvc.getNearestPanoId(p, 250, (id2) => {
+          if (id2 !== null) rv.setPanoId(id2, p);
+          else { $("rvAddr").textContent = "이 근처엔 로드뷰가 없어요. 길 쪽을 탭해보세요"; setMarker(lon, lat); }
+        });
+      });
+    });
+  }
+  function onRvMove() {
+    const pos = rv.getPosition();
+    lastRv = { lon: pos.getLng(), lat: pos.getLat() };
+    setMarker(lastRv.lon, lastRv.lat);
+    if (follow) followCam();
+    geocoder.coord2Address(lastRv.lon, lastRv.lat, (res, st) => {
+      if (st !== kakao.maps.services.Status.OK || !res[0]) return;
+      const r = res[0];
+      $("rvAddr").textContent = (r.road_address && r.road_address.address_name) || (r.address && r.address.address_name) || "로드뷰";
+    });
+  }
+  let turnT = 0;
+  function onRvTurn() { if (follow) { clearTimeout(turnT); turnT = setTimeout(followCam, 400); } }
+  function followCam() {
+    if (!lastRv || !rv) return;
+    const pan = rv.getViewpoint().pan;
+    lookAt(lastRv.lon, lastRv.lat, 260, -30, pan);
+  }
+  function closeRv() {
+    document.body.classList.remove("rv-open", "rv-big");
+    $("bBig").textContent = "크게";
+  }
+  function search(q, fallback) {
+    if (!kakaoReady) {
+      if (fallback) { lookAt(fallback.lon, fallback.lat, 600, -35, 0); return; }
+      toast("검색은 카카오 키가 있어야 됩니다"); return;
+    }
+    places.keywordSearch(q, (data, st) => {
+      if (st === kakao.maps.services.Status.OK && data[0]) {
+        const lon = +data[0].x, lat = +data[0].y;
+        lookAt(lon, lat, 600, -35, 0); setMarker(lon, lat);
+        toast(data[0].place_name);
+      } else if (fallback) lookAt(fallback.lon, fallback.lat, 600, -35, 0);
+      else toast("검색 결과가 없어요");
+    }, { location: new kakao.maps.LatLng(CENTER.lat, CENTER.lon), radius: 5000 });
+  }
+
+  /* ---------- 버튼 ---------- */
+  $("chips").innerHTML = PLACES.map((p, i) => '<button data-i="' + i + '">' + p.name + "</button>").join("");
+  $("chips").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const p = PLACES[+b.dataset.i]; search(p.q, p);
+  };
+  $("searchForm").onsubmit = (e) => {
+    e.preventDefault();
+    const q = $("q").value.trim(); if (!q) return;
+    $("q").blur(); search(q.indexOf("부천") < 0 ? "부천 " + q : q, null);
+  };
+  $("bHome").onclick = () => lookAt(CENTER.lon, CENTER.lat, 1400, -38, 0);
+  $("bTop").onclick = () => { if (!viewer) return; const c = screenCenter() || CENTER; lookAt(c.lon, c.lat, 900, -89, 0); };
+  $("bTap").onclick = () => { tapMode = !tapMode; $("bTap").classList.toggle("on", tapMode); toast(tapMode ? "탭하면 로드뷰가 열립니다" : "탭해도 로드뷰를 열지 않습니다"); };
+  $("bFollow").onclick = () => { follow = !follow; $("bFollow").classList.toggle("on", follow); if (follow) followCam(); toast(follow ? "로드뷰에서 움직이면 3D 화면도 따라갑니다" : "따라가기 끔"); };
+  $("bGo").onclick = () => { if (lastRv) lookAt(lastRv.lon, lastRv.lat, 300, -35, rv ? rv.getViewpoint().pan : 0); };
+  $("bBig").onclick = () => {
+    const big = document.body.classList.toggle("rv-big");
+    $("bBig").textContent = big ? "작게" : "크게";
+    setTimeout(() => rv && rv.relayout(), 300);
+  };
+  $("bClose").onclick = closeRv;
+  window.addEventListener("resize", () => { if (rv) rv.relayout(); });
+
+  window.addEventListener("load", () => { initKakao(); start3D(); });
+}
+</script>
+</body>
+</html>
