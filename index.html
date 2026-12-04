@@ -171,7 +171,7 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
   let tapMode = true, follow = false, lastRv = null, toastT = 0;
   /* 걷기 상태: 위치(경위도), 눈높이 포함 높이, 방향(도), 조이스틱 입력 */
   const EYE = 1.7, GROUND_FALLBACK = 35;
-  const SPEEDS = [{ n: "걷기", v: 1.6 }, { n: "달리기", v: 6 }, { n: "달리기 x2", v: 12 }, { n: "달리기 x3", v: 18 }];
+  const SPEEDS = [{ n: "걷기", v: 1.6 }, { n: "달리기", v: 6 }, { n: "x2", v: 12 }, { n: "x3", v: 18 }, { n: "x5", v: 30 }, { n: "x10", v: 60 }];
   const W = { on: false, lon: 0, lat: 0, h: 0, ground: null, head: 0, pitch: -3, jx: 0, jy: 0,
               keys: {}, spIdx: 0, last: 0, moving: false, stillT: 0, gT: 0, syncing: false, pendPan: null, rvSyncAt: null };
   let pendingWalk = false;
