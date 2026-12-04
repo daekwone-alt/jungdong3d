@@ -69,6 +69,7 @@ body.walking #walkBar{display:flex}
   <button id="bWalk" class="pri">걷기</button>
   <button id="bHome">전경</button>
   <button id="bTime">시간: 오후</button>
+  <button id="bTree">나무: 보통</button>
   <button id="bQ">선명도: 보통</button>
   <button id="bSet">키 설정</button>
 </div>
@@ -529,38 +530,52 @@ async function buildGround() {
   return ok > total * 0.3 ? { cv, lx0, lz0, lx1, lz1 } : null;
 }
 
-/* ----- 나무: 항공사진에서 초록색인 곳에 심기 ----- */
+/* ----- 나무: 항공사진에서 확실히 초록인 곳에만 심기 ----- */
+const TREE_DENS = [{ n: "보통", step: 9, keep: 0.7, max: 1500 }, { n: "많이", step: 6, keep: 0.9, max: 3500 }, { n: "없음", step: 0 }];
+let treeIdx = 0, treeMeshes = [], groundInfo = null;
+try { const ti = +localStorage.getItem("town_tree"); if (ti >= 0 && ti < 3) treeIdx = ti; } catch (e) {}
 function plantTrees(info) {
-  if (!info) return 0;
-  let data;
-  try { data = info.cv.getContext("2d").getImageData(0, 0, info.cv.width, info.cv.height).data; } catch (e) { return 0; }
-  const W = info.cv.width, H = info.cv.height, pos = [];
+  /* 이전에 심은 나무 치우기 */
+  for (const t of treeMeshes) { scene.remove(t); t.geometry.dispose(); t.material.dispose(); }
+  treeMeshes = [];
+  const D = TREE_DENS[treeIdx];
+  if (!info || !D.step) return 0;
+  if (!info.data) { try { info.data = info.cv.getContext("2d").getImageData(0, 0, info.cv.width, info.cv.height).data; } catch (e) { return 0; } }
+  const data = info.data, W = info.cv.width, H = info.cv.height, pos = [];
+  const ppm = W / (info.lx1 - info.lx0); /* 미터당 픽셀 */
   let seed = 42; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const step = 5.5;
-  for (let x = Math.max(info.lx0, -HALF_LON * KX); x < Math.min(info.lx1, HALF_LON * KX); x += step)
-    for (let z = Math.max(info.lz0, -HALF_LAT * KZ); z < Math.min(info.lz1, HALF_LAT * KZ); z += step) {
-      const jx = x + (rnd() - 0.5) * step * 0.8, jz = z + (rnd() - 0.5) * step * 0.8;
-      const px = Math.floor((jx - info.lx0) / (info.lx1 - info.lx0) * W), py = Math.floor((jz - info.lz0) / (info.lz1 - info.lz0) * H);
-      if (px < 1 || py < 1 || px >= W - 1 || py >= H - 1) continue;
-      let r = 0, g = 0, b = 0;
-      for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) { const k = ((py + oy) * W + px + ox) * 4; r += data[k]; g += data[k + 1]; b += data[k + 2]; }
-      r /= 5; g /= 5; b /= 5;
-      if (g > 45 && g > r * 1.1 && g > b * 1.08 && g < 200 && !buildingAt(jx, jz, 0)) pos.push([jx, jz, rnd()]);
-      if (pos.length >= 5000) break;
+  /* 식물로 볼 픽셀: 너무 어둡거나(그림자·아스팔트) 밝지 않고, 초록이 확실히 우세 */
+  const veg = (k) => { const r = data[k], g = data[k + 1], b = data[k + 2], s = r + g + b; return s > 110 && s < 600 && 2 * g - r - b > 18 && g > r && g > b * 1.02; };
+  const rad = Math.max(2, Math.round(2.0 * ppm)), st = Math.max(1, Math.round(rad / 2.5));
+  const step = D.step;
+  for (let x = -HALF_LON * KX + 3; x < HALF_LON * KX - 3; x += step)
+    for (let z = -HALF_LAT * KZ + 3; z < HALF_LAT * KZ - 3; z += step) {
+      if (rnd() > D.keep) continue;
+      const jx = x + (rnd() - 0.5) * step * 0.7, jz = z + (rnd() - 0.5) * step * 0.7;
+      const px = Math.floor((jx - info.lx0) * ppm), py = Math.floor((jz - info.lz0) / (info.lz1 - info.lz0) * H);
+      if (px < rad || py < rad || px >= W - rad || py >= H - rad) continue;
+      /* 주변 약 2m 반경이 80% 이상 초록일 때만 (나뭇잎 가장자리가 도로를 덮은 곳은 제외) */
+      let n = 0, v = 0;
+      for (let oy = -rad; oy <= rad; oy += st) for (let ox = -rad; ox <= rad; ox += st) {
+        if (ox * ox + oy * oy > rad * rad) continue;
+        n++; if (veg(((py + oy) * W + px + ox) * 4)) v++;
+      }
+      if (n && v / n >= 0.8 && !buildingAt(jx, jz, 0) && !buildingAt(jx + 2, jz, 0) && !buildingAt(jx - 2, jz, 0) && !buildingAt(jx, jz + 2, 0) && !buildingAt(jx, jz - 2, 0))
+        pos.push([jx, jz, rnd()]);
+      if (pos.length >= D.max) break;
     }
   if (!pos.length) return 0;
-  const crownG = new THREE.IcosahedronGeometry(1, 1), trunkG = new THREE.CylinderGeometry(0.14, 0.2, 1, 6);
-  const crown = new THREE.InstancedMesh(crownG, new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), pos.length);
-  const trunk = new THREE.InstancedMesh(trunkG, new THREE.MeshStandardMaterial({ color: 0x6b5644, roughness: 1 }), pos.length);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
+  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), pos.length);
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.18, 1, 6), new THREE.MeshStandardMaterial({ color: 0x6b5644, roughness: 1 }), pos.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
   pos.forEach(([x, z, r], i) => {
-    const th = 2 + r * 1.5, cr = 1.8 + r * 1.6;
+    const th = 1.8 + r * 1.2, cr = 1.3 + r * 1.1;
     m.compose(p.set(x, th / 2, z), q.identity(), s.set(1, th, 1)); trunk.setMatrixAt(i, m);
-    m.compose(p.set(x, th + cr * 0.7, z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r * 6), s.set(cr, cr * 1.15, cr)); crown.setMatrixAt(i, m);
-    crown.setColorAt(i, c.setHSL(0.27 + r * 0.08, 0.38 + r * 0.15, 0.27 + r * 0.1));
+    m.compose(p.set(x, th + cr * 0.75, z), q.setFromAxisAngle(up, r * 6), s.set(cr, cr * 1.2, cr)); crown.setMatrixAt(i, m);
+    crown.setColorAt(i, c.setHSL(0.26 + r * 0.08, 0.34 + r * 0.14, 0.26 + r * 0.1));
   });
   crown.castShadow = trunk.castShadow = true; crown.receiveShadow = true;
-  scene.add(crown, trunk);
+  scene.add(crown, trunk); treeMeshes = [crown, trunk];
   return pos.length;
 }
 
@@ -628,6 +643,15 @@ renderer.domElement.addEventListener("pointerup", (e) => {
 $("cClose").onclick = () => $("card").classList.remove("show");
 $("cWalk").onclick = () => { if (picked) { $("card").classList.remove("show"); startWalk(picked.point.x, picked.point.z, camHeading()); } };
 function camHeading() { const d = new THREE.Vector3(); camera.getWorldDirection(d); return THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.z)); }
+$("bTree").textContent = "나무: " + TREE_DENS[treeIdx].n;
+$("bTree").onclick = () => {
+  treeIdx = (treeIdx + 1) % TREE_DENS.length;
+  try { localStorage.setItem("town_tree", String(treeIdx)); } catch (e) {}
+  $("bTree").textContent = "나무: " + TREE_DENS[treeIdx].n;
+  const n = plantTrees(groundInfo);
+  $("sub").textContent = "건물 " + B.length + "동 · 나무 " + n + "그루";
+  toast(groundInfo ? "나무 " + n + "그루" : "항공사진이 없어 나무를 심을 수 없어요");
+};
 $("bHome").onclick = () => { controls.target.set(0, 0, 0); camera.position.set(-230, 300, 340); };
 
 /* ===================== 1인칭 걷기 ===================== */
@@ -767,6 +791,7 @@ applyTime(); applyQ();
   await new Promise((r) => setTimeout(r, 30));
   buildCity();
   const info = await buildGround();
+  groundInfo = info;
   const trees = plantTrees(info);
   $("loading").classList.add("hide");
   $("sub").textContent = "건물 " + B.length + "동 · 나무 " + trees + "그루";
