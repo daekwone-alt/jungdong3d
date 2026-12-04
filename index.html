@@ -55,6 +55,23 @@ body.rv-big #rvPanel{height:82vh}
 body.rv-open #toast{bottom:calc(50vh + 16px)}
 #err{position:fixed;left:12px;right:12px;top:45%;z-index:15;color:#fff;text-align:center;display:none;font-size:15px}
 #err button{margin-top:10px}
+/* 1인칭 걷기 */
+#walkUI{position:fixed;left:0;top:0;right:0;bottom:0;z-index:12;display:none;touch-action:none;user-select:none;-webkit-user-select:none;transition:bottom .25s}
+body.walking #walkUI{display:block}
+body.rv-open #walkUI{bottom:50vh}
+body.rv-open.rv-big #walkUI{bottom:82vh}
+body.walking #top,body.walking #tools{display:none}
+#joy{position:absolute;left:22px;bottom:26px;width:128px;height:128px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.55);box-shadow:0 2px 12px rgba(0,0,0,.3)}
+#knob{position:absolute;left:39px;top:39px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.92);box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:none}
+#walkHint{position:absolute;right:12px;bottom:30px;max-width:46%;color:#fff;font-size:13px;text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.8);pointer-events:none}
+#walkBar{position:fixed;left:8px;right:8px;top:max(8px,env(safe-area-inset-top));z-index:20;display:none;gap:6px;align-items:center;background:var(--bg);border-radius:12px;padding:6px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+body.walking #walkBar{display:flex}
+body.walking #toast{bottom:auto;top:76px}
+#wInfo{flex:1;text-align:right;font-size:13px;color:#4a525a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cross{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;pointer-events:none;opacity:.7}
+#cross::before,#cross::after{content:"";position:absolute;background:#fff;box-shadow:0 0 2px #000}
+#cross::before{left:6px;top:0;width:2px;height:14px}#cross::after{top:6px;left:0;height:2px;width:14px}
+@media(min-width:900px){body.rv-open #walkUI,body.rv-open.rv-big #walkUI{bottom:0;right:45vw}body.rv-open #walkBar{right:calc(45vw + 8px)}}
 </style>
 <script>
 /* ===== 키 설정 =====
@@ -84,6 +101,7 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
 </div>
 
 <div id="tools">
+  <button id="bWalk" class="pri">걷기</button>
   <button id="bHome">전경</button>
   <button id="bTop">위에서</button>
   <button id="bTap" class="on">탭→로드뷰</button>
@@ -99,6 +117,18 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     <button id="bClose">닫기</button>
   </div>
   <div id="rv"></div>
+</div>
+
+<div id="walkUI">
+  <div id="cross"></div>
+  <div id="joy"><div id="knob"></div></div>
+  <div id="walkHint">왼쪽 원: 이동<br>화면 끌기: 둘러보기</div>
+</div>
+<div id="walkBar">
+  <button id="wExit">걷기 끝</button>
+  <button id="wRun">속도: 걷기</button>
+  <button id="wRv">로드뷰 비교</button>
+  <span id="wInfo"></span>
 </div>
 
 <div id="err"></div>
@@ -139,6 +169,11 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
   let viewer = null, marker = null;
   let kakaoReady = false, rv = null, rvc = null, places = null, geocoder = null;
   let tapMode = true, follow = false, lastRv = null, toastT = 0;
+  /* 걷기 상태: 위치(경위도), 눈높이 포함 높이, 방향(도), 조이스틱 입력 */
+  const EYE = 1.7, GROUND_FALLBACK = 35;
+  const W = { on: false, lon: 0, lat: 0, h: 0, ground: null, head: 0, pitch: -3, jx: 0, jy: 0,
+              keys: {}, run: false, last: 0, moving: false, stillT: 0, gT: 0, syncing: false, pendPan: null, rvSyncAt: null };
+  let pendingWalk = false;
 
   function toast(msg, ms) {
     const t = $("toast");
@@ -197,9 +232,11 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
   function on3DReady() {
     const h = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     h.setInputAction((e) => {
-      if (!tapMode) return;
+      if (W.on) return;
       const ll = pickLonLat(e.position);
-      if (ll) openRoadview(ll.lon, ll.lat);
+      if (!ll) return;
+      if (pendingWalk) { pendingWalk = false; startWalk(ll.lon, ll.lat, Cesium.Math.toDegrees(viewer.camera.heading)); return; }
+      if (tapMode) openRoadview(ll.lon, ll.lat);
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
     setTimeout(() => lookAt(CENTER.lon, CENTER.lat, 1400, -38, 0), 800);
     toast(kakaoReady || KEYS.kakao ? "건물이나 길을 탭하면 그 자리 로드뷰가 열립니다" : "카카오 키가 없어서 로드뷰·검색은 꺼져 있어요", 3500);
@@ -239,6 +276,7 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
         }
       });
     } else marker.position = p;
+    marker.show = !W.on;
   }
 
   /* ---------- 카카오 (로드뷰·검색·주소) ---------- */
@@ -267,7 +305,7 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
         if (id !== null) { rv.setPanoId(id, p); return; }
         rvc.getNearestPanoId(p, 250, (id2) => {
           if (id2 !== null) rv.setPanoId(id2, p);
-          else { $("rvAddr").textContent = "이 근처엔 로드뷰가 없어요. 길 쪽을 탭해보세요"; setMarker(lon, lat); }
+          else { W.syncing = false; $("rvAddr").textContent = "이 근처엔 로드뷰가 없어요. 길 쪽을 탭해보세요"; setMarker(lon, lat); }
         });
       });
     });
@@ -276,7 +314,18 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     const pos = rv.getPosition();
     lastRv = { lon: pos.getLng(), lat: pos.getLat() };
     setMarker(lastRv.lon, lastRv.lat);
-    if (follow) followCam();
+    if (W.on) {
+      if (W.syncing) {
+        /* 3D에서 걷다 멈춰서 연 로드뷰: 3D 시선 방향으로 로드뷰도 돌려줌 */
+        W.syncing = false;
+        if (W.pendPan !== null) { const vp = rv.getViewpoint(); vp.pan = W.pendPan; vp.tilt = 0; W.syncing = true; rv.setViewpoint(vp); W.syncing = false; }
+        W.rvSyncAt = { lon: W.lon, lat: W.lat };
+      } else {
+        /* 로드뷰에서 화살표로 이동: 3D 걷는 사람도 그 자리로 */
+        W.lon = lastRv.lon; W.lat = lastRv.lat; W.head = rv.getViewpoint().pan;
+        W.rvSyncAt = { lon: W.lon, lat: W.lat };
+      }
+    } else if (follow) followCam();
     geocoder.coord2Address(lastRv.lon, lastRv.lat, (res, st) => {
       if (st !== kakao.maps.services.Status.OK || !res[0]) return;
       const r = res[0];
@@ -284,7 +333,10 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     });
   }
   let turnT = 0;
-  function onRvTurn() { if (follow) { clearTimeout(turnT); turnT = setTimeout(followCam, 400); } }
+  function onRvTurn() {
+    if (W.on) { if (!W.syncing) W.head = rv.getViewpoint().pan; return; }
+    if (follow) { clearTimeout(turnT); turnT = setTimeout(followCam, 400); }
+  }
   function followCam() {
     if (!lastRv || !rv) return;
     const pan = rv.getViewpoint().pan;
@@ -309,6 +361,155 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     }, { location: new kakao.maps.LatLng(CENTER.lat, CENTER.lon), radius: 5000 });
   }
 
+  /* ---------- 1인칭 걷기 ---------- */
+  const rad = (d) => d * Math.PI / 180;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  function groundH(lon, lat) {
+    let h;
+    try { h = viewer.scene.globe.getHeight(Cesium.Cartographic.fromDegrees(lon, lat)); } catch (e) {}
+    return typeof h === "number" && isFinite(h) ? h : null;
+  }
+  function compass(d) { return ["북", "북동", "동", "남동", "남", "남서", "서", "북서"][Math.round((((d % 360) + 360) % 360) / 45) % 8]; }
+  function startWalk(lon, lat, head) {
+    if (!viewer) return;
+    W.lon = lon; W.lat = lat; W.head = head || 0; W.pitch = -3;
+    W.ground = groundH(lon, lat);
+    W.h = (W.ground !== null ? W.ground : GROUND_FALLBACK) + EYE;
+    W.rvSyncAt = null; W.syncing = false; W.jx = W.jy = 0; W.keys = {};
+    try { viewer.scene.screenSpaceCameraController.enableInputs = false; } catch (e) {}
+    if (marker) marker.show = false;
+    document.body.classList.add("walking");
+    $("walkHint").innerHTML = matchMedia("(pointer:fine)").matches
+      ? "W A S D / 방향키: 이동<br>Shift: 달리기 · 마우스 끌기: 둘러보기"
+      : "왼쪽 원: 이동<br>화면 끌기: 둘러보기";
+    W.on = true;
+    const begin = () => { if (!W.on) return; requestAnimationFrame((t) => { W.last = t; tick(t); }); };
+    viewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees(lon, lat, W.h),
+      orientation: { heading: rad(W.head), pitch: rad(W.pitch), roll: 0 },
+      duration: 1.8, complete: begin, cancel: begin
+    });
+    toast("걷기 시작. 건물은 통과됩니다", 2500);
+  }
+  function stopWalk() {
+    W.on = false;
+    document.body.classList.remove("walking");
+    try { viewer.scene.screenSpaceCameraController.enableInputs = true; } catch (e) {}
+    setMarker(W.lon, W.lat);
+    lookAt(W.lon, W.lat, 350, -35, W.head);
+  }
+  function tick(t) {
+    if (!W.on) return;
+    const dt = Math.min(0.1, Math.max(0, (t - W.last) / 1000)); W.last = t;
+    const k = W.keys;
+    let f = -W.jy, s = W.jx;
+    if (k.KeyW || k.ArrowUp) f += 1;
+    if (k.KeyS || k.ArrowDown) f -= 1;
+    if (k.KeyD) s += 1;
+    if (k.KeyA) s -= 1;
+    if (k.ArrowLeft || k.KeyQ) W.head -= 75 * dt;
+    if (k.ArrowRight || k.KeyE) W.head += 75 * dt;
+    f = clamp(f, -1, 1); s = clamp(s, -1, 1);
+    const speed = (W.run || k.ShiftLeft || k.ShiftRight) ? 6 : 1.6; /* m/s */
+    if (Math.abs(f) > 0.08 || Math.abs(s) > 0.08) {
+      const hr = rad(W.head);
+      const dE = (f * Math.sin(hr) + s * Math.cos(hr)) * speed * dt;
+      const dN = (f * Math.cos(hr) - s * Math.sin(hr)) * speed * dt;
+      W.lat += dN / 111320;
+      W.lon += dE / (111320 * Math.cos(rad(W.lat)));
+      W.moving = true; W.stillT = 0;
+    } else if (W.moving) {
+      W.stillT += dt;
+      if (W.stillT > 0.8) { W.moving = false; onWalkStop(); }
+    }
+    W.gT += dt;
+    if (W.gT > 0.25) { W.gT = 0; const g = groundH(W.lon, W.lat); if (g !== null) W.ground = g; }
+    const target = (W.ground !== null ? W.ground : GROUND_FALLBACK) + EYE;
+    W.h += (target - W.h) * Math.min(1, dt * 6);
+    W.head = ((W.head % 360) + 360) % 360;
+    viewer.camera.setView({
+      destination: Cesium.Cartesian3.fromDegrees(W.lon, W.lat, W.h),
+      orientation: { heading: rad(W.head), pitch: rad(W.pitch), roll: 0 }
+    });
+    $("wInfo").textContent = compass(W.head) + "쪽 보는 중" + (W.ground === null ? " · 지면 높이 확인 중" : "");
+    requestAnimationFrame(tick);
+  }
+  function distM(a, b) {
+    const dN = (a.lat - b.lat) * 111320, dE = (a.lon - b.lon) * 111320 * Math.cos(rad(a.lat));
+    return Math.sqrt(dN * dN + dE * dE);
+  }
+  function onWalkStop() {
+    if (!document.body.classList.contains("rv-open")) return;
+    if (W.rvSyncAt && distM(W, W.rvSyncAt) < 12) {
+      if (rv) { const vp = rv.getViewpoint(); vp.pan = W.head; W.syncing = true; rv.setViewpoint(vp); W.syncing = false; }
+      return;
+    }
+    syncRv();
+  }
+  function syncRv() {
+    if (!kakaoReady) { toast("카카오 키가 있어야 로드뷰 비교가 됩니다"); return; }
+    W.syncing = true; W.pendPan = W.head;
+    openRoadview(W.lon, W.lat);
+    setTimeout(() => { W.syncing = false; }, 3000);
+  }
+
+  /* 조이스틱과 시선 끌기 (터치·마우스 공통) */
+  let joyId = null, lookId = null, lx = 0, ly = 0;
+  const joy = $("joy"), knob = $("knob"), wui = $("walkUI");
+  function setJoy(e) {
+    const r = joy.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const R = r.width / 2 - 14, d = Math.hypot(dx, dy);
+    if (d > R) { dx = dx / d * R; dy = dy / d * R; }
+    W.jx = dx / R; W.jy = dy / R;
+    knob.style.transform = "translate(" + dx + "px," + dy + "px)";
+  }
+  wui.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (joy.contains(e.target) && joyId === null) { joyId = e.pointerId; setJoy(e); }
+    else if (lookId === null) { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; }
+    try { wui.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  wui.addEventListener("pointermove", (e) => {
+    if (e.pointerId === joyId) setJoy(e);
+    else if (e.pointerId === lookId) {
+      W.head += (e.clientX - lx) * 0.3;
+      W.pitch = clamp(W.pitch - (e.clientY - ly) * 0.25, -80, 60);
+      lx = e.clientX; ly = e.clientY;
+    }
+  });
+  function endPtr(e) {
+    if (e.pointerId === joyId) { joyId = null; W.jx = W.jy = 0; knob.style.transform = ""; }
+    if (e.pointerId === lookId) lookId = null;
+  }
+  wui.addEventListener("pointerup", endPtr);
+  wui.addEventListener("pointercancel", endPtr);
+  window.addEventListener("keydown", (e) => {
+    if (!W.on || e.target.tagName === "INPUT") return;
+    if (e.code === "Escape") { stopWalk(); return; }
+    W.keys[e.code] = true;
+    if (e.code.indexOf("Arrow") === 0 || e.code === "Space") e.preventDefault();
+  });
+  window.addEventListener("keyup", (e) => { W.keys[e.code] = false; });
+  window.addEventListener("blur", () => { W.keys = {}; });
+
+  $("bWalk").onclick = () => {
+    if (!viewer) { toast("3D 지도가 아직 준비되지 않았어요"); return; }
+    if (document.body.classList.contains("rv-open") && lastRv && rv) {
+      startWalk(lastRv.lon, lastRv.lat, rv.getViewpoint().pan);
+      W.rvSyncAt = { lon: lastRv.lon, lat: lastRv.lat };
+      return;
+    }
+    pendingWalk = true;
+    toast("걷기 시작할 지점을 탭하세요 (길 위가 좋아요)", 4000);
+  };
+  $("wExit").onclick = stopWalk;
+  $("wRun").onclick = () => { W.run = !W.run; $("wRun").textContent = W.run ? "속도: 달리기" : "속도: 걷기"; $("wRun").classList.toggle("on", W.run); };
+  $("wRv").onclick = () => {
+    if (document.body.classList.contains("rv-open")) { closeRv(); return; }
+    syncRv();
+  };
+
   /* ---------- 버튼 ---------- */
   $("chips").innerHTML = PLACES.map((p, i) => '<button data-i="' + i + '">' + p.name + "</button>").join("");
   $("chips").onclick = (e) => {
@@ -324,7 +525,10 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
   $("bTop").onclick = () => { if (!viewer) return; const c = screenCenter() || CENTER; lookAt(c.lon, c.lat, 900, -89, 0); };
   $("bTap").onclick = () => { tapMode = !tapMode; $("bTap").classList.toggle("on", tapMode); toast(tapMode ? "탭하면 로드뷰가 열립니다" : "탭해도 로드뷰를 열지 않습니다"); };
   $("bFollow").onclick = () => { follow = !follow; $("bFollow").classList.toggle("on", follow); if (follow) followCam(); toast(follow ? "로드뷰에서 움직이면 3D 화면도 따라갑니다" : "따라가기 끔"); };
-  $("bGo").onclick = () => { if (lastRv) lookAt(lastRv.lon, lastRv.lat, 300, -35, rv ? rv.getViewpoint().pan : 0); };
+  $("bGo").onclick = () => {
+    if (!lastRv) return;
+    if (W.on) { W.lon = lastRv.lon; W.lat = lastRv.lat; W.head = rv.getViewpoint().pan; return; }
+    lookAt(lastRv.lon, lastRv.lat, 300, -35, rv ? rv.getViewpoint().pan : 0); };
   $("bBig").onclick = () => {
     const big = document.body.classList.toggle("rv-big");
     $("bBig").textContent = big ? "작게" : "크게";
