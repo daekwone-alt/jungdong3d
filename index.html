@@ -171,8 +171,9 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
   let tapMode = true, follow = false, lastRv = null, toastT = 0;
   /* 걷기 상태: 위치(경위도), 눈높이 포함 높이, 방향(도), 조이스틱 입력 */
   const EYE = 1.7, GROUND_FALLBACK = 35;
+  const SPEEDS = [{ n: "걷기", v: 1.6 }, { n: "달리기", v: 6 }, { n: "달리기 x2", v: 12 }, { n: "달리기 x3", v: 18 }];
   const W = { on: false, lon: 0, lat: 0, h: 0, ground: null, head: 0, pitch: -3, jx: 0, jy: 0,
-              keys: {}, run: false, last: 0, moving: false, stillT: 0, gT: 0, syncing: false, pendPan: null, rvSyncAt: null };
+              keys: {}, spIdx: 0, last: 0, moving: false, stillT: 0, gT: 0, syncing: false, pendPan: null, rvSyncAt: null };
   let pendingWalk = false;
 
   function toast(msg, ms) {
@@ -410,7 +411,8 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     if (k.ArrowLeft || k.KeyQ) W.head -= 75 * dt;
     if (k.ArrowRight || k.KeyE) W.head += 75 * dt;
     f = clamp(f, -1, 1); s = clamp(s, -1, 1);
-    const speed = (W.run || k.ShiftLeft || k.ShiftRight) ? 6 : 1.6; /* m/s */
+    let speed = SPEEDS[W.spIdx].v; /* m/s */
+    if ((k.ShiftLeft || k.ShiftRight) && W.spIdx === 0) speed = SPEEDS[1].v;
     if (Math.abs(f) > 0.08 || Math.abs(s) > 0.08) {
       const hr = rad(W.head);
       const dE = (f * Math.sin(hr) + s * Math.cos(hr)) * speed * dt;
@@ -504,7 +506,11 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     toast("걷기 시작할 지점을 탭하세요 (길 위가 좋아요)", 4000);
   };
   $("wExit").onclick = stopWalk;
-  $("wRun").onclick = () => { W.run = !W.run; $("wRun").textContent = W.run ? "속도: 달리기" : "속도: 걷기"; $("wRun").classList.toggle("on", W.run); };
+  $("wRun").onclick = () => {
+    W.spIdx = (W.spIdx + 1) % SPEEDS.length;
+    $("wRun").textContent = "속도: " + SPEEDS[W.spIdx].n;
+    $("wRun").classList.toggle("on", W.spIdx > 0);
+  };
   $("wRv").onclick = () => {
     if (document.body.classList.contains("rv-open")) { closeRv(); return; }
     syncRv();
