@@ -68,6 +68,8 @@ body.walking #top,body.walking #tools{display:none}
 body.walking #walkBar{display:flex}
 body.walking #toast{bottom:auto;top:76px}
 #wInfo{flex:1;text-align:right;font-size:13px;color:#4a525a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#walkBar{overflow-x:auto}#walkBar button{flex:none}
+@media(max-width:560px){#wInfo{display:none}#walkBar{gap:4px;padding:5px}#walkBar button{padding:0 7px;font-size:12px;min-height:38px}}
 #cross{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;pointer-events:none;opacity:.7}
 #cross::before,#cross::after{content:"";position:absolute;background:#fff;box-shadow:0 0 2px #000}
 #cross::before{left:6px;top:0;width:2px;height:14px}#cross::after{top:6px;left:0;height:2px;width:14px}
@@ -104,6 +106,7 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
   <button id="bWalk" class="pri">걷기</button>
   <button id="bHome">전경</button>
   <button id="bTop">위에서</button>
+  <button id="bQ" class="qBtn">선명도: 보통</button>
   <button id="bTap" class="on">탭→로드뷰</button>
   <button id="bFollow">3D 따라가기</button>
   <button id="bSet">키 설정</button>
@@ -126,7 +129,9 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
 </div>
 <div id="walkBar">
   <button id="wExit">걷기 끝</button>
+  <button id="wEye">높이: 드론</button>
   <button id="wRun">속도: 걷기</button>
+  <button id="wQ" class="qBtn">선명도: 보통</button>
   <button id="wRv">로드뷰 비교</button>
   <span id="wInfo"></span>
 </div>
@@ -170,9 +175,14 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
   let kakaoReady = false, rv = null, rvc = null, places = null, geocoder = null;
   let tapMode = true, follow = false, lastRv = null, toastT = 0;
   /* 걷기 상태: 위치(경위도), 눈높이 포함 높이, 방향(도), 조이스틱 입력 */
-  const EYE = 1.7, GROUND_FALLBACK = 35;
+  const GROUND_FALLBACK = 35;
+  const EYES = [{ n: "눈높이", h: 1.7 }, { n: "2층", h: 6 }, { n: "드론", h: 30 }];
+  /* 선명도: g=지형·항공사진, t=3D 건물. 값이 작을수록 촘촘하게 불러옴 (대신 무거워짐) */
+  const QUALS = [{ n: "보통", g: 2, t: 16 }, { n: "높음", g: 1.33, t: 8 }, { n: "최고", g: 1, t: 4 }];
+  let qIdx = 0;
+  try { const qi = +localStorage.getItem("jd3d_q"); if (qi >= 0 && qi < QUALS.length) qIdx = qi; } catch (e) {}
   const SPEEDS = [{ n: "걷기", v: 1.6 }, { n: "달리기", v: 6 }, { n: "x2", v: 12 }, { n: "x3", v: 18 }, { n: "x5", v: 30 }, { n: "x10", v: 60 }];
-  const W = { on: false, lon: 0, lat: 0, h: 0, ground: null, head: 0, pitch: -3, jx: 0, jy: 0,
+  const W = { on: false, lon: 0, lat: 0, h: 0, ground: null, head: 0, pitch: -3, eyeIdx: 2, jx: 0, jy: 0,
               keys: {}, spIdx: 0, last: 0, moving: false, stillT: 0, gT: 0, syncing: false, pendPan: null, rvSyncAt: null };
   let pendingWalk = false;
 
@@ -230,7 +240,29 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     if (n < 100) setTimeout(() => waitViewer(n + 1), 200);
     else showErr("3D 지도 초기화가 끝나지 않았습니다. 새로고침 해보세요.");
   }
+  /* 브이월드가 3D 건물 타일셋을 나중에 계속 추가하므로 주기적으로 선명도를 다시 적용 */
+  function applyQ() {
+    if (!viewer) return;
+    const q = QUALS[qIdx];
+    try { viewer.scene.globe.maximumScreenSpaceError = q.g; } catch (e) {}
+    const walk = (col, depth) => {
+      if (!col || depth > 4 || typeof col.length !== "number" || typeof col.get !== "function") return;
+      for (let i = 0; i < col.length; i++) {
+        const p = col.get(i);
+        if (Cesium.Cesium3DTileset && p instanceof Cesium.Cesium3DTileset) p.maximumScreenSpaceError = q.t;
+        else walk(p, depth + 1);
+      }
+    };
+    try { walk(viewer.scene.primitives, 0); } catch (e) {}
+  }
+  function showQ() { document.querySelectorAll(".qBtn").forEach((b) => { b.textContent = "선명도: " + QUALS[qIdx].n; }); }
+  function cycleQ() {
+    qIdx = (qIdx + 1) % QUALS.length; applyQ(); showQ();
+    try { localStorage.setItem("jd3d_q", String(qIdx)); } catch (e) {}
+    toast("선명도 " + QUALS[qIdx].n + (qIdx === 2 ? " · 폰에선 느려지거나 데이터를 많이 쓸 수 있어요" : ""), 3000);
+  }
   function on3DReady() {
+    applyQ(); setInterval(applyQ, 3000);
     const h = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     h.setInputAction((e) => {
       if (W.on) return;
@@ -375,7 +407,7 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     if (!viewer) return;
     W.lon = lon; W.lat = lat; W.head = head || 0; W.pitch = -3;
     W.ground = groundH(lon, lat);
-    W.h = (W.ground !== null ? W.ground : GROUND_FALLBACK) + EYE;
+    W.h = (W.ground !== null ? W.ground : GROUND_FALLBACK) + EYES[W.eyeIdx].h;
     W.rvSyncAt = null; W.syncing = false; W.jx = W.jy = 0; W.keys = {};
     try { viewer.scene.screenSpaceCameraController.enableInputs = false; } catch (e) {}
     if (marker) marker.show = false;
@@ -426,7 +458,7 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     }
     W.gT += dt;
     if (W.gT > 0.25) { W.gT = 0; const g = groundH(W.lon, W.lat); if (g !== null) W.ground = g; }
-    const target = (W.ground !== null ? W.ground : GROUND_FALLBACK) + EYE;
+    const target = (W.ground !== null ? W.ground : GROUND_FALLBACK) + EYES[W.eyeIdx].h;
     W.h += (target - W.h) * Math.min(1, dt * 6);
     W.head = ((W.head % 360) + 360) % 360;
     viewer.camera.setView({
@@ -506,6 +538,12 @@ var CONFIG = { VWORLD_KEY: "", KAKAO_KEY: "" };
     toast("걷기 시작할 지점을 탭하세요 (길 위가 좋아요)", 4000);
   };
   $("wExit").onclick = stopWalk;
+  $("bQ").onclick = cycleQ; $("wQ").onclick = cycleQ; showQ();
+  $("wEye").onclick = () => {
+    W.eyeIdx = (W.eyeIdx + 1) % EYES.length;
+    $("wEye").textContent = "높이: " + EYES[W.eyeIdx].n;
+    toast(EYES[W.eyeIdx].n + " (" + EYES[W.eyeIdx].h + "m)");
+  };
   $("wRun").onclick = () => {
     W.spIdx = (W.spIdx + 1) % SPEEDS.length;
     $("wRun").textContent = "속도: " + SPEEDS[W.spIdx].n;
